@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PDF Batch Find &amp; Replace</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f7f7f5;--card:#fff;--tx:#1c1c1a;--mut:#6b6b66;--bd:#dcdcd5;--ac:#2563eb;--acx:#fff;--ok:#15803d;--er:#b91c1c}
+:root:not([data-theme="light"]){color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#18181a;--card:#222225;--tx:#ececea;--mut:#9a9a94;--bd:#38383c;--ac:#6b9bff;--acx:#0b1530;--ok:#4ade80;--er:#f87171}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#18181a;--card:#222225;--tx:#ececea;--mut:#9a9a94;--bd:#38383c;--ac:#6b9bff;--acx:#0b1530;--ok:#4ade80;--er:#f87171}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:21px;margin:6px 0 2px}p.sub{margin:0 0 14px;color:var(--mut)}
+section{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:15px;margin:0 0 10px}
+input[type=text],textarea{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+label.ck{display:inline-flex;gap:5px;align-items:center;margin:8px 12px 0 0;font-size:14px;flex:0 0 auto}
+button{padding:9px 14px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
+button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+td,th{text-align:left;padding:6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+#drop{border:2px dashed var(--bd);border-radius:10px;padding:22px;text-align:center;color:var(--mut)}
+#drop.on{border-color:var(--ac)}
+ul{list-style:none;margin:10px 0 0;padding:0}li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+.s{font-size:13px;color:var(--mut)}.ok{color:var(--ok)}.er{color:var(--er)}
+details{margin-top:6px;color:var(--mut);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>PDF Batch Find &amp; Replace</h1>
+<p class="sub">Many rules, many PDFs, no daily limit. Files are processed in your browser and never uploaded.</p>
+
+<section>
+<h2>1. Rules</h2>
+<div class="row"><input type="text" id="f" placeholder="Find"><input type="text" id="r" placeholder="Replace with"></div>
+<label class="ck"><input type="checkbox" id="c"> Case sensitive</label>
+<label class="ck"><input type="checkbox" id="w"> Whole word</label>
+<label class="ck"><input type="checkbox" id="x"> Regex</label>
+<div class="row" style="margin-top:10px"><button class="p" id="add">Add rule</button><button id="clr">Delete all rules</button></div>
+<details><summary>Add many rules at once</summary>
+<textarea id="bulk" rows="4" placeholder="One per line:&#10;Old Name=&gt;New Name&#10;2024=&gt;2026"></textarea>
+<button id="bulkAdd" style="margin-top:6px">Add these rules</button></details>
+<div class="tw"><table id="rt"><thead><tr><th>Find</th><th>Replace</th><th>Case</th><th>Word</th><th>Regex</th><th></th></tr></thead><tbody></tbody></table></div>
+<div class="s" id="rn"></div>
+</section>
+
+<section>
+<h2>2. PDF files</h2>
+<div id="drop">Drop PDFs here or <button id="pick">Choose files</button><input type="file" id="fi" accept="application/pdf,.pdf" multiple hidden></div>
+<ul id="fl"></ul>
+<div class="row" style="margin-top:10px"><button class="p" id="run" disabled>Run replacement on all files</button><button id="cf">Clear files</button></div>
+</section>
+
+<section>
+<h2>3. Results</h2>
+<div id="out" class="s">Results appear here. Press Download on each file.</div>
+</section>
+
+<details>
+<summary>How it works and limits</summary>
+<p>The page finds each text piece in the PDF, covers it with a white box and writes the new text on top at the same position and size, in the closest standard font (Helvetica, Times or Courier, keeping bold and italic). Text colour is black. The old text still exists underneath, so do not use this for secure redaction. For an exact match of embedded fonts use the desktop script. Scanned PDFs need OCR first. Text split across several pieces on a line is not matched.</p>
+</details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var rules=[],files=[],results=[];
+try{rules=JSON.parse(localStorage.getItem('pfr_rules')||'[]')}catch(e){rules=[]}
+function save(){try{localStorage.setItem('pfr_rules',JSON.stringify(rules))}catch(e){}}
+var WURL='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc=WURL;
+fetch(WURL).then(function(r){return r.text()}).then(function(t){pdfjsLib.GlobalWorkerOptions.workerSrc=URL.createObjectURL(new Blob([t],{type:'text/javascript'}))}).catch(function(){});}
+
+function drawRules(){
+  var tb=$('rt').tBodies[0];tb.textContent='';
+  rules.forEach(function(r,i){
+    var tr=tb.insertRow();
+    [r.find,r.rep,r.c?'yes':'',r.w?'yes':'',r.x?'yes':''].forEach(function(v){tr.insertCell().textContent=v});
+    var b=document.createElement('button');b.textContent='Delete';
+    b.onclick=function(){rules.splice(i,1);save();drawRules()};
+    tr.insertCell().appendChild(b);
+  });
+  $('rn').textContent=rules.length?rules.length+' rule(s) saved on this device.':'No rules yet.';
+  upd();
+}
+function badRx(r){try{mk(r);return false}catch(e){return true}}
+$('add').onclick=function(){
+  var r={find:$('f').value,rep:$('r').value,c:$('c').checked,w:$('w').checked,x:$('x').checked};
+  if(!r.find)return;
+  if(badRx(r)){alert('That regex is not valid.');return}
+  rules.push(r);save();$('f').value='';$('r').value='';drawRules();
+};
+$('bulkAdd').onclick=function(){
+  $('bulk').value.split('\n').forEach(function(l){
+    var k=l.indexOf('=>');if(k<1)return;
+    rules.push({find:l.slice(0,k),rep:l.slice(k+2),c:false,w:false,x:false});
+  });
+  $('bulk').value='';save();drawRules();
+};
+$('clr').onclick=function(){rules=[];save();drawRules()};
+
+function mk(r){
+  var p=r.x?r.find:r.find.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  if(r.w)p='(?<![\\w])(?:'+p+')(?![\\w])';
+  return new RegExp(p,r.c?'g':'gi');
+}
+function apply(s){
+  var n=0;
+  rules.forEach(function(r){
+    var rx=mk(r);
+    s=s.replace(rx,function(){n++;
+      if(r.x){var a=[].slice.call(arguments);var g=a.slice(0,a.length-2);
+        return r.rep.replace(/\$(\d+|&)/g,function(m,k){return k==='&'?g[0]:(g[+k]||'')})}
+      return r.rep});
+  });
+  return [s,n];
+}
+
+function drawFiles(){
+  var ul=$('fl');ul.textContent='';
+  files.forEach(function(f){var li=document.createElement('li');var a=document.createElement('span');a.textContent=f.name;var b=document.createElement('span');b.className='s';b.textContent=(f.size/1024).toFixed(0)+' KB';li.appendChild(a);li.appendChild(b);ul.appendChild(li)});
+  upd();
+}
+function upd(){$('run').disabled=!(files.length&&rules.length)}
+function addFiles(list){
+  [].forEach.call(list,function(f){if(/\.pdf$/i.test(f.name))files.push(f)});drawFiles();
+}
+$('pick').onclick=function(e){e.stopPropagation();$('fi').click()};
+$('fi').onchange=function(){addFiles(this.files);this.value=''};
+$('cf').onclick=function(){files=[];drawFiles()};
+var d=$('drop');
+d.ondragover=function(e){e.preventDefault();d.classList.add('on')};
+d.ondragleave=function(){d.classList.remove('on')};
+d.ondrop=function(e){e.preventDefault();d.classList.remove('on');addFiles(e.dataTransfer.files)};
+
+function std(name,fam,SF){
+  var n=(name||'').toLowerCase(),f=(fam||'').toLowerCase();
+  var b=/bold|black|heavy|semibold|demi/.test(n),i=/italic|oblique/.test(n);
+  var mono=/courier|mono|consol/.test(n)||f==='monospace';
+  var serif=/times|serif|georgia|garamond|roman|minion|cambria/.test(n)&&!/sans/.test(n)||(f==='serif'&&!/arial|helvet|sans|calibri/.test(n));
+  var k=(b?1:0)+(i?2:0);
+  var set=mono?[SF.Courier,SF.CourierBold,SF.CourierOblique,SF.CourierBoldOblique]:
+    serif?[SF.TimesRoman,SF.TimesRomanBold,SF.TimesRomanItalic,SF.TimesRomanBoldItalic]:
+    [SF.Helvetica,SF.HelveticaBold,SF.HelveticaOblique,SF.HelveticaBoldOblique];
+  return set[k];
+}
+
+async function processFile(file){
+  var buf=await file.arrayBuffer();
+  var src=await pdfjsLib.getDocument({data:buf.slice(0)}).promise;
+  var out=await PDFLib.PDFDocument.load(buf,{ignoreEncryption:true});
+  var SF=PDFLib.StandardFonts,cache={},total=0,skipped=0;
+  var pages=out.getPages();
+  for(var p=1;p<=src.numPages;p++){
+    var pg=await src.getPage(p);
+    try{await pg.getOperatorList()}catch(e){}
+    var tc=await pg.getTextContent();
+    var op=pages[p-1];
+    for(var it of tc.items){
+      if(!it.str||!it.transform)continue;
+      var res=apply(it.str);
+      if(!res[1]||res[0]===it.str)continue;
+      var t=it.transform,fs=Math.hypot(t[0],t[1]);
+      if(Math.abs(t[1])>0.01||Math.abs(t[2])>0.5&&false){skipped++;continue}
+      var real='';try{real=pg.commonObjs.get(it.fontName).name||''}catch(e){}
+      var fam=(tc.styles[it.fontName]||{}).fontFamily;
+      var sn=std(real,fam,SF);
+      if(!cache[sn])cache[sn]=await out.embedFont(sn);
+      var font=cache[sn],txt=res[0];
+      var safe='';
+      for(var ch of txt){try{font.encodeText(ch);safe+=ch}catch(e){safe+='?'}}
+      op.drawRectangle({x:t[4]-0.5,y:t[5]-fs*0.22,width:it.width+1,height:fs*1.2,color:PDFLib.rgb(1,1,1)});
+      op.drawText(safe,{x:t[4],y:t[5],size:fs,font:font,color:PDFLib.rgb(0,0,0)});
+      total+=res[1];
+    }
+  }
+  var bytes=await out.save();
+  return {name:file.name.replace(/\.pdf$/i,'')+'_replaced.pdf',bytes:bytes,count:total,skipped:skipped};
+}
+
+$('run').onclick=async function(){
+  if(!window.pdfjsLib||!window.PDFLib){alert('Libraries did not load. Check your connection and reload.');return}
+  $('run').disabled=true;results=[];var box=$('out');box.textContent='';
+  var ul=document.createElement('ul');box.appendChild(ul);
+  for(var i=0;i<files.length;i++){
+    var li=document.createElement('li'),nm=document.createElement('span'),st=document.createElement('span');
+    nm.textContent=files[i].name;st.className='s';st.textContent='working…';li.appendChild(nm);li.appendChild(st);ul.appendChild(li);
+    try{
+      var r=await processFile(files[i]);results.push(r);
+      st.textContent='';
+      var m=document.createElement('span');
+      if(r.count){m.className='ok';m.textContent=r.count+' replaced'+(r.skipped?' ('+r.skipped+' rotated skipped)':'')+' ';
+        st.appendChild(m);
+        var b=document.createElement('button');b.className='p';b.textContent='Download';
+        b.onclick=(function(r){return function(){save1(r)}})(r);st.appendChild(b);
+      }else{m.textContent='no matches';st.appendChild(m)}
+    }catch(e){st.className='s er';st.textContent='error: '+(e&&e.message||e)}
+  }
+  $('run').disabled=false;upd();
+};
+function save1(r){
+  var u=URL.createObjectURL(new Blob([r.bytes],{type:'application/pdf'}));
+  var a=document.createElement('a');a.href=u;a.download=r.name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(u)},10000);
+}
+drawRules();
+})();
+</script>
+</body>
+</html>
